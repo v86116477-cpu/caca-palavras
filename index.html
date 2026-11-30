@@ -206,6 +206,7 @@ body.protect .words li{padding:3px 8px}
           <option value="X">💀 Extremamente difícil em todas (18×18)</option>
           <option value="I">☠️ Impossível em todas (20×20, idiomas, cronômetro misterioso)</option>
         </select>
+        <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:14px"><input type="checkbox" id="cfgAnti" style="width:auto"> 🛡️ Anti-foto: letras só aparecem em movimento (prints e fotos mostram só chuvisco)</label>
         <div class="row" style="margin-top:12px">
           <button class="btn2" id="savePhasesBtn">Salvar configurações</button>
           <button class="btnBad" id="newSeasonBtn">Nova competição</button>
@@ -398,7 +399,7 @@ async function loadConfig(){try{const c=await getDoc("config/main");if(c&&c.seas
 // só aceita a configuração confirmada pelo servidor
 function applyServerCfg(c){
   const n=(c&&c.season)?{...DEFAULT_CFG,...c}:{...DEFAULT_CFG};
-  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
+  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.antiPhoto!==S.cfg.antiPhoto||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
 }
 async function reloadServerCfg(){try{const s=await S.db.doc("config/main").get({source:"server"});applyServerCfg(existsOf(s)?dataOf(s):null)}catch(e){}}
 function watchConfig(){
@@ -473,6 +474,7 @@ function renderAll(){
   }else{$("nextLabel").textContent="Parabéns!";$("nextPhase").textContent="🏁 Concluído";$("nextInfo").textContent="Você terminou todas as fases. Acompanhe o ranking.";$("playBtn").textContent="Todas as fases concluídas";$("playBtn").disabled=true}
   if(document.activeElement!==$("cfgPhases"))$("cfgPhases").value=N;
   if(document.activeElement!==$("cfgMode"))$("cfgMode").value=modeOf();
+  if(document.activeElement!==$("cfgAnti"))$("cfgAnti").checked=S.cfg.antiPhoto!==false;
   $("modeTag").textContent="Dificuldade: "+MLABEL[modeOf()];$("cfgSeason").textContent=S.cfg.season;$("cfgAdmins").textContent=(S.cfg.admins||[]).join(", ")||"ninguém ainda";
 }
 function enterHome(){$("userName").textContent=S.me.name;if(!guardOk())return;document.body.classList.toggle("protect",protectOn());show("homeSec");renderAll()}
@@ -503,6 +505,23 @@ function glyph(text,h,opts={}){
   if(jitter){c.setTransform(dpr,0,0,dpr,0,0);for(let i=0;i<3;i++){c.fillStyle=`rgba(255,255,255,${0.08+Math.random()*0.1})`;c.fillRect(Math.random()*w,Math.random()*h,1.5,1.5)}}
   return cv}
 const protectOn=()=>!(isAdmin()||botUnlocked);
+const antiPhotoOn=()=>protectOn()&&S.cfg.antiPhoto!==false;
+// Anti-foto: a letra só aparece em movimento. Cada quadro isolado (print/foto) é só chuvisco.
+const AntiPhoto=(()=>{let cells=[],raf=null,last=0;
+  function mask(letter,cs,bs){const n=Math.floor(cs/bs),cv=document.createElement("canvas");cv.width=cv.height=cs;const c=cv.getContext("2d");
+    c.font=`800 ${Math.round(cs*0.84)}px Fredoka, system-ui, sans-serif`;c.textAlign="center";c.textBaseline="middle";c.fillStyle="#000";c.fillText(letter,cs/2,cs/2+cs*0.04);
+    const d=c.getImageData(0,0,cs,cs).data,m=new Uint8Array(n*n);
+    for(let by=0;by<n;by++)for(let bx=0;bx<n;bx++){let a=0;for(let y=0;y<bs;y++)for(let x=0;x<bs;x++)a+=d[((by*bs+y)*cs+bx*bs+x)*4+3];m[by*n+bx]=a>bs*bs*110?1:0}
+    return{m,n}}
+  function add(cv,letter,cs){const bs=Math.max(2,Math.round(cs/17));const {m,n}=mask(letter,cs,bs);const fix=new Uint8Array(n*n);for(let i=0;i<fix.length;i++)fix[i]=Math.random()<0.5?1:0; // textura que "escorre" dentro da letra
+    cv.width=cv.height=cs;cv.style.width=cv.style.height=cs+"px";const ctx=cv.getContext("2d");cells.push({cv,ctx,m,n,bs,fix,img:ctx.createImageData(cs,cs),cs,t:0});if(!raf)raf=requestAnimationFrame(loop)}
+  function paint(o){const {img,m,n,bs,fix,cs}=o,d=img.data;d.fill(0);o.t=(o.t+1)%n;const t=o.t;
+    for(let by=0;by<n;by++)for(let bx=0;bx<n;bx++){const i=by*n+bx;const on=m[i]?fix[((by-t+n)%n)*n+bx]:(Math.random()<0.5);if(!on)continue;
+      for(let y=0;y<bs;y++){let p=((by*bs+y)*cs+bx*bs)*4;for(let x=0;x<bs;x++,p+=4){d[p]=235;d[p+1]=240;d[p+2]=250;d[p+3]=255}}}
+    o.ctx.putImageData(img,0,0)}
+  function loop(t){raf=null;cells=cells.filter(o=>o.cv.isConnected);if(!cells.length)return;
+    if(t-last>45){last=t;for(const o of cells)paint(o)}raf=requestAnimationFrame(loop)}
+  return{add,clear(){cells=[]}}})();
 ["copy","cut","contextmenu","selectstart","dragstart"].forEach(ev=>document.addEventListener(ev,e=>{if(protectOn()&&!(e.target&&e.target.closest&&e.target.closest("input,textarea,select")))e.preventDefault()}));
 
 // ---------- organizer ----------
@@ -511,7 +530,7 @@ async function writeConfig(cfg){
   cfg.admins=[...new Set([...(S.cfg.admins||[]),...(cfg.admins||[]),S.me.key])]; // quem sabe a senha vira administrador
   const b=S.db.batch();b.set(S.db.doc("config/secret"),{key,at:Date.now()});b.set(S.db.doc("config/main"),cfg);await b.commit();
 }
-const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value});
+const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,antiPhoto:$("cfgAnti").checked});
 $("savePhasesBtn").onclick=async()=>{const f=formCfg();try{const c={...S.cfg,...f};await writeConfig(c);applyServerCfg(c);toast("Configurações salvas para todos")}catch(e){if(e.message!=="nokey"){await reloadServerCfg();orgError()}}};
 $("newSeasonBtn").onclick=()=>{
   if(!$("adminPass").value){toast("Digite a senha do organizador",true);return}
@@ -553,9 +572,9 @@ function begin(startedAt){const g=S.game;g.startedAt=startedAt;drawBoard(false);
   g.timer=setInterval(()=>{const ms=Date.now()+S.skew-g.startedAt;const t=fmt(ms);if(!horror||!Horror.glitching)$("timer").textContent=t;Grenade.tick(g,ms)},50)}
 function drawBoard(hide){
   const g=S.game,b=$("board"),{n}=g.puz;const cs=Math.max(22,Math.min(46,Math.floor(Math.min(window.innerWidth-60,760)/n)-4));
-  b.style.setProperty("--cs",cs+"px");b.style.gridTemplateColumns=`repeat(${n},var(--cs))`;b.innerHTML="";
+  AntiPhoto.clear();b.style.setProperty("--cs",cs+"px");b.style.gridTemplateColumns=`repeat(${n},var(--cs))`;b.innerHTML="";
   const prot=protectOn();
-  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;if(!hide){if(prot)d.appendChild(glyph(g.puz.g[r][c],cs,{w:cs}));else d.textContent=g.puz.g[r][c]}b.appendChild(d)}
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;if(!hide){if(prot&&antiPhotoOn()){const cv=document.createElement("canvas");cv.setAttribute("aria-hidden","true");d.appendChild(cv);AntiPhoto.add(cv,g.puz.g[r][c],cs)}else if(prot)d.appendChild(glyph(g.puz.g[r][c],cs,{w:cs}));else d.textContent=g.puz.g[r][c]}b.appendChild(d)}
   g.puz.words.forEach((w,i)=>{if(g.found.has(w.w))paint(w.cells,COLORS[i%COLORS.length])});
 }
 function drawWords(){const g=S.game,ul=$("wordList");ul.innerHTML="";g.puz.words.forEach(w=>{const li=document.createElement("li");const hid=g.puz.masked&&!g.found.has(w.w);const label=hid?w.w[0]+"•".repeat(w.w.length-2)+w.w[w.w.length-1]:w.w;if(protectOn())li.appendChild(glyph(label,26,{jitter:false}));else li.textContent=label;if(hid)li.title=w.w.length+" letras";if(g.found.has(w.w))li.className="done";ul.appendChild(li)});
