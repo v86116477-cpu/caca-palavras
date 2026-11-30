@@ -126,6 +126,8 @@ body.protect input,body.protect textarea{-webkit-user-select:text;user-select:te
 .words li canvas{display:block;pointer-events:none}
 body.protect .words li{padding:3px 8px}
 #board.lantern{--lr:calc(var(--cs) * 2.6);-webkit-mask-image:radial-gradient(circle var(--lr) at var(--mx) var(--my),#000 55%,transparent 100%);mask-image:radial-gradient(circle var(--lr) at var(--mx) var(--my),#000 55%,transparent 100%)}
+@keyframes spinY{from{transform:perspective(220px) rotateY(0deg)}to{transform:perspective(220px) rotateY(360deg)}}
+@keyframes spinYr{from{transform:perspective(220px) rotateY(360deg)}to{transform:perspective(220px) rotateY(0deg)}}
 .loading{text-align:center;padding:60px 20px;color:var(--mut)}
 </style>
 </head>
@@ -208,6 +210,7 @@ body.protect .words li{padding:3px 8px}
           <option value="I">☠️ Impossível em todas (20×20, idiomas, cronômetro misterioso)</option>
         </select>
         <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:14px"><input type="checkbox" id="cfgLantern" style="width:auto"> 🔦 Modo lanterna: só aparecem as letras perto do mouse (um print mostra só um pedacinho)</label>
+        <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:8px"><input type="checkbox" id="cfgSpin" style="width:auto"> 🪙 Letras girando como moeda (num print, parte delas aparece de lado ou espelhada)</label>
         <div class="row" style="margin-top:12px">
           <button class="btn2" id="savePhasesBtn">Salvar configurações</button>
           <button class="btnBad" id="newSeasonBtn">Nova competição</button>
@@ -400,7 +403,7 @@ async function loadConfig(){try{const c=await getDoc("config/main");if(c&&c.seas
 // só aceita a configuração confirmada pelo servidor
 function applyServerCfg(c){
   const n=(c&&c.season)?{...DEFAULT_CFG,...c}:{...DEFAULT_CFG};
-  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.lantern!==S.cfg.lantern||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
+  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.lantern!==S.cfg.lantern||n.spin!==S.cfg.spin||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
 }
 async function reloadServerCfg(){try{const s=await S.db.doc("config/main").get({source:"server"});applyServerCfg(existsOf(s)?dataOf(s):null)}catch(e){}}
 function watchConfig(){
@@ -476,6 +479,7 @@ function renderAll(){
   if(document.activeElement!==$("cfgPhases"))$("cfgPhases").value=N;
   if(document.activeElement!==$("cfgMode"))$("cfgMode").value=modeOf();
   if(document.activeElement!==$("cfgLantern"))$("cfgLantern").checked=S.cfg.lantern===true;
+  if(document.activeElement!==$("cfgSpin"))$("cfgSpin").checked=S.cfg.spin===true;
   $("modeTag").textContent="Dificuldade: "+MLABEL[modeOf()];$("cfgSeason").textContent=S.cfg.season;$("cfgAdmins").textContent=(S.cfg.admins||[]).join(", ")||"ninguém ainda";
 }
 function enterHome(){$("userName").textContent=S.me.name;if(!guardOk())return;document.body.classList.toggle("protect",protectOn());show("homeSec");renderAll()}
@@ -508,6 +512,7 @@ function glyph(text,h,opts={}){
 const protectOn=()=>!(isAdmin()||botUnlocked);
 const antiPhotoOn=()=>false; // desativado: ficou ilegível
 const lanternOn=()=>protectOn()&&S.cfg.lantern===true;
+const spinOn=()=>protectOn()&&S.cfg.spin===true;
 // Anti-foto: a letra só aparece em movimento. Cada quadro isolado (print/foto) é só chuvisco.
 const AntiPhoto=(()=>{let cells=[],raf=null,last=0;
   function mask(letter,cs,bs){const n=Math.floor(cs/bs),cv=document.createElement("canvas");cv.width=cv.height=cs;const c=cv.getContext("2d");
@@ -532,7 +537,7 @@ async function writeConfig(cfg){
   cfg.admins=[...new Set([...(S.cfg.admins||[]),...(cfg.admins||[]),S.me.key])]; // quem sabe a senha vira administrador
   const b=S.db.batch();b.set(S.db.doc("config/secret"),{key,at:Date.now()});b.set(S.db.doc("config/main"),cfg);await b.commit();
 }
-const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,lantern:$("cfgLantern").checked});
+const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,lantern:$("cfgLantern").checked,spin:$("cfgSpin").checked});
 $("savePhasesBtn").onclick=async()=>{const f=formCfg();try{const c={...S.cfg,...f};await writeConfig(c);applyServerCfg(c);toast("Configurações salvas para todos")}catch(e){if(e.message!=="nokey"){await reloadServerCfg();orgError()}}};
 $("newSeasonBtn").onclick=()=>{
   if(!$("adminPass").value){toast("Digite a senha do organizador",true);return}
@@ -577,7 +582,7 @@ function drawBoard(hide){
   const g=S.game,b=$("board"),{n}=g.puz;const cs=Math.max(22,Math.min(46,Math.floor(Math.min(window.innerWidth-60,760)/n)-4));
   AntiPhoto.clear();b.style.setProperty("--cs",cs+"px");b.style.gridTemplateColumns=`repeat(${n},var(--cs))`;b.innerHTML="";
   const prot=protectOn();
-  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;if(!hide){if(prot&&antiPhotoOn()){const cv=document.createElement("canvas");cv.setAttribute("aria-hidden","true");d.appendChild(cv);AntiPhoto.add(cv,g.puz.g[r][c],cs)}else if(prot)d.appendChild(glyph(g.puz.g[r][c],cs,{w:cs}));else d.textContent=g.puz.g[r][c]}b.appendChild(d)}
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;if(!hide){if(prot&&antiPhotoOn()){const cv=document.createElement("canvas");cv.setAttribute("aria-hidden","true");d.appendChild(cv);AntiPhoto.add(cv,g.puz.g[r][c],cs)}else if(prot){const cv=glyph(g.puz.g[r][c],cs,{w:cs});if(spinOn()){const dur=3+Math.random()*3;cv.style.animation=`${Math.random()<.5?"spinY":"spinYr"} ${dur.toFixed(2)}s linear ${(-Math.random()*dur).toFixed(2)}s infinite`}d.appendChild(cv)}else d.textContent=g.puz.g[r][c]}b.appendChild(d)}
   g.puz.words.forEach((w,i)=>{if(g.found.has(w.w))paint(w.cells,COLORS[i%COLORS.length])});
 }
 function drawWords(){const g=S.game,ul=$("wordList");ul.innerHTML="";g.puz.words.forEach(w=>{const li=document.createElement("li");const hid=g.puz.masked&&!g.found.has(w.w);const label=hid?w.w[0]+"•".repeat(w.w.length-2)+w.w[w.w.length-1]:w.w;if(protectOn())li.appendChild(glyph(label,26,{jitter:false}));else li.textContent=label;if(hid)li.title=w.w.length+" letras";if(g.found.has(w.w))li.className="done";ul.appendChild(li)});
