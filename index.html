@@ -456,7 +456,7 @@ $("logoutBtn").onclick=()=>{S.me=null;lsSet("cp_user",null);setMode(false);show(
 // ---------- ranking ----------
 function standings(){
   const m={};const now=Date.now();
-  for(const r of S.runs){if(!r.user)continue;const u=m[r.user]||(m[r.user]={key:r.user,name:r.name||r.user,done:0,total:0,playing:null});
+  for(const r of S.runs){if(!r.user)continue;const u=m[r.user]||(m[r.user]={key:r.user,name:r.name||r.user,done:0,total:0,playing:null,exits:0});u.exits+=(typeof r.exits==="number"?r.exits:0);
     const ms=runMs(r);if(r.done&&ms!=null&&r.phase<=S.cfg.phases){u.done++;u.total+=ms}
     else if(!r.done&&now+S.skew-(toMs(r.startedAt)||0)<3*3600000)u.playing=r.phase}
   return Object.values(m).sort((a,b)=>b.done-a.done||a.total-b.total||a.name.localeCompare(b.name));
@@ -464,8 +464,8 @@ function standings(){
 function rankHTML(){
   const l=standings();if(!l.length)return'<p class="msg">Ninguém jogou ainda. Seja o primeiro!</p>';
   const md=["🥇","🥈","🥉"],N=S.cfg.phases;
-  return`<table><tr><th>#</th><th>Jogador</th><th class="t">Fases</th><th class="t">Tempo total</th><th class="t">Média</th></tr>`+
-   l.map((u,i)=>`<tr class="${S.me&&u.key===S.me.key?"me":""}"><td class="medal">${md[i]||i+1}</td><td>${esc(u.name)}${u.playing?` <span class="tag">jogando fase ${u.playing}<span class="live"></span></span>`:""}${u.done>=N?" 🏁":""}</td><td class="t">${u.done}/${N}</td><td class="t">${fmt(u.total)}</td><td class="t">${u.done?fmt(u.total/u.done):"—"}</td></tr>`).join("")+"</table>";
+  return`<table><tr><th>#</th><th>Jogador</th><th class="t">Fases</th><th class="t">Tempo total</th><th class="t">Média</th><th class="t" title="Vezes que saiu da tela durante as fases">🚫 Saídas</th></tr>`+
+   l.map((u,i)=>`<tr class="${S.me&&u.key===S.me.key?"me":""}"><td class="medal">${md[i]||i+1}</td><td>${esc(u.name)}${u.playing?` <span class="tag">jogando fase ${u.playing}<span class="live"></span></span>`:""}${u.done>=N?" 🏁":""}</td><td class="t">${u.done}/${N}</td><td class="t">${fmt(u.total)}</td><td class="t">${u.done?fmt(u.total/u.done):"—"}</td><td class="t" style="color:${u.exits?"var(--bad)":"var(--mut)"}">${u.exits}</td></tr>`).join("")+"</table>";
 }
 function myRuns(){const m={};if(S.me)for(const r of S.runs)if(r.user===S.me.key)m[r.phase]=r;return m}
 function nextPhase(){const m=myRuns();for(let p=1;p<=S.cfg.phases;p++){if(!m[p]||!m[p].done)return p}return null}
@@ -706,12 +706,14 @@ const Grenade=(()=>{
 
 // ---------- punição por sair da tela ----------
 const penaltySec=()=>typeof S.cfg.penaltySec==="number"?S.cfg.penaltySec:30;
-const Penalty=(()=>{let awayAt=null;
+const Penalty=(()=>{let awayAt=null,chain=Promise.resolve();
+  // registra a saída no servidor (aparece no ranking)
+  function record(g){const id="runs/"+runId(g.phase);chain=chain.then(async()=>{try{const d=await getDoc(id);if(!d||d.done)return;await updDoc(id,{exits:(typeof d.exits==="number"?d.exits:0)+1})}catch(e){console.warn("saída não registrada",e)}})}
   const active=()=>{const g=S.game;return g&&g.startedAt&&!g.finished&&!$("gameSec").classList.contains("hidden")&&penaltySec()>0};
   const key=()=>"cp_pen_"+runId(S.game.phase);
   function leave(){if(active()&&awayAt==null)awayAt=Date.now()}
   function back(){if(awayAt==null)return;const away=Date.now()-awayAt;awayAt=null;if(!active()||away<1000)return;apply()}
-  function apply(){const g=S.game;g.penalties=(g.penalties||0)+1;g.penaltyUntil=Date.now()+penaltySec()*1000;lsSet(key(),String(g.penaltyUntil));show(g)}
+  function apply(){const g=S.game;g.penalties=(g.penalties||0)+1;record(g);g.penaltyUntil=Date.now()+penaltySec()*1000;lsSet(key(),String(g.penaltyUntil));show(g)}
   function show(g){g.penLocked=true;g.locked=true;$("board").style.visibility="hidden";const el=$("penalty");el.classList.remove("hidden");
     el.querySelector("p").textContent=`Você saiu da tela do jogo (${g.penalties||1}ª vez nesta fase). O tabuleiro fica bloqueado e o cronômetro continua correndo.`}
   function hide(g){g.penLocked=false;if(!g.grenadeLock)g.locked=false;$("board").style.visibility="";$("penalty").classList.add("hidden")}
