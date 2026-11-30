@@ -125,6 +125,7 @@ body.protect input,body.protect textarea{-webkit-user-select:text;user-select:te
 .cell canvas{pointer-events:none;display:block}
 .words li canvas{display:block;pointer-events:none}
 body.protect .words li{padding:3px 8px}
+#board.lantern{--lr:calc(var(--cs) * 2.6);-webkit-mask-image:radial-gradient(circle var(--lr) at var(--mx) var(--my),#000 55%,transparent 100%);mask-image:radial-gradient(circle var(--lr) at var(--mx) var(--my),#000 55%,transparent 100%)}
 .loading{text-align:center;padding:60px 20px;color:var(--mut)}
 </style>
 </head>
@@ -206,7 +207,7 @@ body.protect .words li{padding:3px 8px}
           <option value="X">💀 Extremamente difícil em todas (18×18)</option>
           <option value="I">☠️ Impossível em todas (20×20, idiomas, cronômetro misterioso)</option>
         </select>
-        <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:14px"><input type="checkbox" id="cfgAnti" style="width:auto"> 🛡️ Anti-foto: letras só aparecem em movimento (prints e fotos mostram só chuvisco)</label>
+        <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:14px"><input type="checkbox" id="cfgLantern" style="width:auto"> 🔦 Modo lanterna: só aparecem as letras perto do mouse (um print mostra só um pedacinho)</label>
         <div class="row" style="margin-top:12px">
           <button class="btn2" id="savePhasesBtn">Salvar configurações</button>
           <button class="btnBad" id="newSeasonBtn">Nova competição</button>
@@ -399,7 +400,7 @@ async function loadConfig(){try{const c=await getDoc("config/main");if(c&&c.seas
 // só aceita a configuração confirmada pelo servidor
 function applyServerCfg(c){
   const n=(c&&c.season)?{...DEFAULT_CFG,...c}:{...DEFAULT_CFG};
-  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.antiPhoto!==S.cfg.antiPhoto||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
+  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.lantern!==S.cfg.lantern||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
 }
 async function reloadServerCfg(){try{const s=await S.db.doc("config/main").get({source:"server"});applyServerCfg(existsOf(s)?dataOf(s):null)}catch(e){}}
 function watchConfig(){
@@ -474,7 +475,7 @@ function renderAll(){
   }else{$("nextLabel").textContent="Parabéns!";$("nextPhase").textContent="🏁 Concluído";$("nextInfo").textContent="Você terminou todas as fases. Acompanhe o ranking.";$("playBtn").textContent="Todas as fases concluídas";$("playBtn").disabled=true}
   if(document.activeElement!==$("cfgPhases"))$("cfgPhases").value=N;
   if(document.activeElement!==$("cfgMode"))$("cfgMode").value=modeOf();
-  if(document.activeElement!==$("cfgAnti"))$("cfgAnti").checked=S.cfg.antiPhoto!==false;
+  if(document.activeElement!==$("cfgLantern"))$("cfgLantern").checked=S.cfg.lantern===true;
   $("modeTag").textContent="Dificuldade: "+MLABEL[modeOf()];$("cfgSeason").textContent=S.cfg.season;$("cfgAdmins").textContent=(S.cfg.admins||[]).join(", ")||"ninguém ainda";
 }
 function enterHome(){$("userName").textContent=S.me.name;if(!guardOk())return;document.body.classList.toggle("protect",protectOn());show("homeSec");renderAll()}
@@ -505,7 +506,8 @@ function glyph(text,h,opts={}){
   if(jitter){c.setTransform(dpr,0,0,dpr,0,0);for(let i=0;i<3;i++){c.fillStyle=`rgba(255,255,255,${0.08+Math.random()*0.1})`;c.fillRect(Math.random()*w,Math.random()*h,1.5,1.5)}}
   return cv}
 const protectOn=()=>!(isAdmin()||botUnlocked);
-const antiPhotoOn=()=>protectOn()&&S.cfg.antiPhoto!==false;
+const antiPhotoOn=()=>false; // desativado: ficou ilegível
+const lanternOn=()=>protectOn()&&S.cfg.lantern===true;
 // Anti-foto: a letra só aparece em movimento. Cada quadro isolado (print/foto) é só chuvisco.
 const AntiPhoto=(()=>{let cells=[],raf=null,last=0;
   function mask(letter,cs,bs){const n=Math.floor(cs/bs),cv=document.createElement("canvas");cv.width=cv.height=cs;const c=cv.getContext("2d");
@@ -530,7 +532,7 @@ async function writeConfig(cfg){
   cfg.admins=[...new Set([...(S.cfg.admins||[]),...(cfg.admins||[]),S.me.key])]; // quem sabe a senha vira administrador
   const b=S.db.batch();b.set(S.db.doc("config/secret"),{key,at:Date.now()});b.set(S.db.doc("config/main"),cfg);await b.commit();
 }
-const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,antiPhoto:$("cfgAnti").checked});
+const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,lantern:$("cfgLantern").checked});
 $("savePhasesBtn").onclick=async()=>{const f=formCfg();try{const c={...S.cfg,...f};await writeConfig(c);applyServerCfg(c);toast("Configurações salvas para todos")}catch(e){if(e.message!=="nokey"){await reloadServerCfg();orgError()}}};
 $("newSeasonBtn").onclick=()=>{
   if(!$("adminPass").value){toast("Digite a senha do organizador",true);return}
@@ -569,6 +571,7 @@ async function startPhase(phase){
 function begin(startedAt){const g=S.game;g.startedAt=startedAt;drawBoard(false);clearInterval(g.timer);
   const horror=g.sp.diff==="I";if(horror)Horror.start();
   Grenade.setup(g);
+  const bd=$("board");bd.classList.toggle("lantern",lanternOn());bd.style.setProperty("--mx","-999px");bd.style.setProperty("--my","-999px");
   g.timer=setInterval(()=>{const ms=Date.now()+S.skew-g.startedAt;const t=fmt(ms);if(!horror||!Horror.glitching)$("timer").textContent=t;Grenade.tick(g,ms)},50)}
 function drawBoard(hide){
   const g=S.game,b=$("board"),{n}=g.puz;const cs=Math.max(22,Math.min(46,Math.floor(Math.min(window.innerWidth-60,760)/n)-4));
@@ -680,5 +683,12 @@ const Grenade=(()=>{
       if(left<=0)explode(g,true)},
     clear(){const el=$("grenTag");if(el)el.classList.add("hidden");["grenade","explosion"].forEach(i=>$(i)&&$(i).classList.add("hidden"));document.body.classList.remove("shake")}
   };
+})();
+
+// ---------- modo lanterna: só aparecem as letras perto do cursor ----------
+(()=>{const bd=document.getElementById("board");
+  const mv=e=>{if(!bd.classList.contains("lantern"))return;const r=bd.getBoundingClientRect();bd.style.setProperty("--mx",(e.clientX-r.left)+"px");bd.style.setProperty("--my",(e.clientY-r.top)+"px")};
+  window.addEventListener("pointermove",mv);bd.addEventListener("pointerdown",mv);
+  bd.addEventListener("pointerleave",()=>{if(!sel){bd.style.setProperty("--mx","-999px");bd.style.setProperty("--my","-999px")}});
 })();
 </script></body></html>
