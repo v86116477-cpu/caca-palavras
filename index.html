@@ -518,8 +518,9 @@ function glyph(text,h,opts={}){
   return cv}
 const protectOn=()=>!(isAdmin()||botUnlocked);
 const antiPhotoOn=()=>false; // desativado: ficou ilegível
-const lanternOn=()=>protectOn()&&S.cfg.lantern===true;
-const spinOn=()=>protectOn()&&S.cfg.spin===true;
+// lanterna e giro são regras do jogo: valem para todos, inclusive administradores
+const lanternOn=()=>S.cfg.lantern===true;
+const spinOn=()=>S.cfg.spin===true;
 // Anti-foto: a letra só aparece em movimento. Cada quadro isolado (print/foto) é só chuvisco.
 const AntiPhoto=(()=>{let cells=[],raf=null,last=0;
   function mask(letter,cs,bs){const n=Math.floor(cs/bs),cv=document.createElement("canvas");cv.width=cv.height=cs;const c=cv.getContext("2d");
@@ -588,7 +589,7 @@ function begin(startedAt){const g=S.game;g.startedAt=startedAt;drawBoard(false);
 function drawBoard(hide){
   const g=S.game,b=$("board"),{n}=g.puz;const cs=Math.max(22,Math.min(46,Math.floor(Math.min(window.innerWidth-60,760)/n)-4));
   AntiPhoto.clear();b.style.setProperty("--cs",cs+"px");b.style.gridTemplateColumns=`repeat(${n},var(--cs))`;b.innerHTML="";
-  const prot=protectOn();
+  const prot=protectOn()||spinOn();
   for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;if(!hide){if(prot&&antiPhotoOn()){const cv=document.createElement("canvas");cv.setAttribute("aria-hidden","true");d.appendChild(cv);AntiPhoto.add(cv,g.puz.g[r][c],cs)}else if(prot){const cv=glyph(g.puz.g[r][c],cs,{w:cs});if(spinOn()){const dur=3+Math.random()*3;cv.style.animation=`${Math.random()<.5?"spinY":"spinYr"} ${dur.toFixed(2)}s linear ${(-Math.random()*dur).toFixed(2)}s infinite`}d.appendChild(cv)}else d.textContent=g.puz.g[r][c]}b.appendChild(d)}
   g.puz.words.forEach((w,i)=>{if(g.found.has(w.w))paint(w.cells,COLORS[i%COLORS.length])});
 }
