@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai">
 <title>Caça-Palavras: Competição</title>
 <script>
 /* ============================================================
@@ -119,6 +120,11 @@ body.shake .wrap{animation:shake .45s linear 2}
 #explosion{position:fixed;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;z-index:26;pointer-events:none;background:radial-gradient(circle,#fff 0%,#fde047 20%,#f97316 45%,#b91c1c 70%,transparent 72%);filter:blur(3px)}
 #explosion.go{animation:boom 1s ease-out forwards}
 @keyframes boom{0%{transform:scale(1);opacity:1}40%{transform:scale(70);opacity:1}100%{transform:scale(90);opacity:0}}
+body.protect{-webkit-user-select:none;user-select:none}
+body.protect input,body.protect textarea{-webkit-user-select:text;user-select:text}
+.cell canvas{pointer-events:none;display:block}
+.words li canvas{display:block;pointer-events:none}
+body.protect .words li{padding:3px 8px}
 .loading{text-align:center;padding:60px 20px;color:var(--mut)}
 </style>
 </head>
@@ -206,6 +212,7 @@ body.shake .wrap{animation:shake .45s linear 2}
         </div>
         <p class="msg">"Nova competição" gera fases novas com estas configurações e zera o ranking. As contas continuam.<br>Mudar a dificuldade no meio da competição altera só as fases que cada um ainda não jogou.</p>
         <p class="msg">ID da competição atual: <code id="cfgSeason"></code></p>
+        <p class="msg">🛡️ Administradores (sem trava anti-IA): <b id="cfgAdmins"></b><br>Quem salva configurações com a senha do organizador entra nesta lista.</p>
         </div>
       </div>
     </div>
@@ -381,6 +388,7 @@ const cap=t=>TNAMES[t]||t;
   if(!cfgOk||!window.firebase){show("noDbSec");return}
   try{firebase.initializeApp(FIREBASE_CONFIG);S.db=firebase.firestore()}catch(e){console.warn(e);show("noDbSec");return}
   await loadConfig();watchConfig();
+  if(isBot()&&!botUnlocked){await new Promise(res=>showLock(res))}
   const saved=lsGet("cp_user");
   if(saved){try{const a=await getDoc("accounts/"+saved);if(a){S.me={key:saved,name:a.username};enterHome();return}}catch(e){}}
   show("authSec");
@@ -390,7 +398,7 @@ async function loadConfig(){try{const c=await getDoc("config/main");if(c&&c.seas
 // só aceita a configuração confirmada pelo servidor
 function applyServerCfg(c){
   const n=(c&&c.season)?{...DEFAULT_CFG,...c}:{...DEFAULT_CFG};
-  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
+  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
 }
 async function reloadServerCfg(){try{const s=await S.db.doc("config/main").get({source:"server"});applyServerCfg(existsOf(s)?dataOf(s):null)}catch(e){}}
 function watchConfig(){
@@ -465,13 +473,42 @@ function renderAll(){
   }else{$("nextLabel").textContent="Parabéns!";$("nextPhase").textContent="🏁 Concluído";$("nextInfo").textContent="Você terminou todas as fases. Acompanhe o ranking.";$("playBtn").textContent="Todas as fases concluídas";$("playBtn").disabled=true}
   if(document.activeElement!==$("cfgPhases"))$("cfgPhases").value=N;
   if(document.activeElement!==$("cfgMode"))$("cfgMode").value=modeOf();
-  $("modeTag").textContent="Dificuldade: "+MLABEL[modeOf()];$("cfgSeason").textContent=S.cfg.season;
+  $("modeTag").textContent="Dificuldade: "+MLABEL[modeOf()];$("cfgSeason").textContent=S.cfg.season;$("cfgAdmins").textContent=(S.cfg.admins||[]).join(", ")||"ninguém ainda";
 }
-function enterHome(){$("userName").textContent=S.me.name;show("homeSec");renderAll()}
+function enterHome(){$("userName").textContent=S.me.name;if(!guardOk())return;document.body.classList.toggle("protect",protectOn());show("homeSec");renderAll()}
+
+// ---------- trava anti-IA ----------
+const isAdmin=()=>!!(S.me&&Array.isArray(S.cfg.admins)&&S.cfg.admins.includes(S.me.key));
+const isBot=()=>navigator.webdriver===true||/HeadlessChrome|PhantomJS|Puppeteer|Playwright|Selenium|bot|crawler|spider|GPTBot|ClaudeBot|anthropic|openai|perplexity/i.test(navigator.userAgent);
+let botUnlocked=false;try{botUnlocked=sessionStorage.getItem("cp_unlock")==="1"}catch(e){}
+function guardOk(){if(!isBot()||botUnlocked||isAdmin())return true;showLock();return false}
+// IA/robô detectado: só entra com a senha do organizador (conferida pelas regras do Firebase)
+function showLock(onOk){
+  show("noDbSec");const box=$("noDbSec");
+  box.innerHTML=`<h2>🤖 Acesso restrito</h2><p class="msg">Detectamos um navegador controlado por automação (robô ou assistente de IA). Para liberar o acesso, digite a senha do organizador.</p>
+   <form id="lockForm"><label>Senha do organizador</label><input id="lockPass" type="password" autocomplete="off"><button class="btn big" type="submit">Liberar acesso</button><p class="err" id="lockErr"></p></form>`;
+  $("lockForm").addEventListener("submit",async e=>{e.preventDefault();const key=$("lockPass").value;if(!key)return;$("lockErr").textContent="Verificando…";
+    try{await S.db.doc("config/secret").set({key,at:Date.now()});botUnlocked=true;try{sessionStorage.setItem("cp_unlock","1")}catch(e){}
+      $("lockErr").textContent="";if(onOk)onOk();else if(S.me)enterHome();else show("authSec")}
+    catch(err){$("lockErr").textContent="Senha incorreta. Acesso negado."}});
+}
+// desenha texto como imagem (sem texto na página), com leve distorção
+function glyph(text,h,opts={}){
+  const dpr=window.devicePixelRatio||1,ctx0=document.createElement("canvas").getContext("2d");const font=`600 ${Math.round(h*0.55)}px Fredoka, system-ui, sans-serif`;ctx0.font=font;
+  const w=opts.w||Math.ceil(ctx0.measureText(text).width+h*0.2);const cv=document.createElement("canvas");cv.width=w*dpr;cv.height=h*dpr;cv.style.width=w+"px";cv.style.height=h+"px";cv.setAttribute("aria-hidden","true");
+  const c=cv.getContext("2d");c.scale(dpr,dpr);c.font=font;c.textAlign="center";c.textBaseline="middle";
+  const jitter=opts.jitter!==false;const x=w/2+(jitter?(Math.random()-.5)*h*0.08:0),y=h/2+(jitter?(Math.random()-.5)*h*0.08:0);
+  c.translate(x,y);if(jitter)c.rotate((Math.random()-.5)*0.25);
+  c.lineWidth=Math.max(2,h*0.08);c.strokeStyle="rgba(10,15,30,.85)";c.strokeText(text,0,0);c.fillStyle=opts.color||"#f1f5f9";c.fillText(text,0,0);
+  if(jitter){c.setTransform(dpr,0,0,dpr,0,0);for(let i=0;i<3;i++){c.fillStyle=`rgba(255,255,255,${0.08+Math.random()*0.1})`;c.fillRect(Math.random()*w,Math.random()*h,1.5,1.5)}}
+  return cv}
+const protectOn=()=>!(isAdmin()||botUnlocked);
+["copy","cut","contextmenu","selectstart","dragstart"].forEach(ev=>document.addEventListener(ev,e=>{if(protectOn()&&!(e.target&&e.target.closest&&e.target.closest("input,textarea,select")))e.preventDefault()}));
 
 // ---------- organizer ----------
 async function writeConfig(cfg){
   const key=$("adminPass").value;if(!key){toast("Digite a senha do organizador",true);throw new Error("nokey")}
+  cfg.admins=[...new Set([...(S.cfg.admins||[]),...(cfg.admins||[]),S.me.key])]; // quem sabe a senha vira administrador
   const b=S.db.batch();b.set(S.db.doc("config/secret"),{key,at:Date.now()});b.set(S.db.doc("config/main"),cfg);await b.commit();
 }
 const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value});
@@ -491,6 +528,7 @@ $("orgToggle").onclick=()=>$("orgBody").classList.toggle("hidden");
 const runId=p=>`${S.cfg.season}__${S.me.key}__${p}`;
 $("playBtn").onclick=()=>{const p=nextPhase();if(p)startPhase(p)};
 async function startPhase(phase){
+  if(!guardOk())return;
   const sp=phaseSpec(phase);const puz=buildPuzzle(sp);
   S.game={phase,sp,puz,found:new Set(),startedAt:null,timer:null,finished:false};
   $("phaseTag").textContent=`Fase ${phase} de ${S.cfg.phases}`;$("infoTag").textContent=`${cap(sp.theme)} · ${DLABEL[sp.diff]}`;
@@ -516,17 +554,18 @@ function begin(startedAt){const g=S.game;g.startedAt=startedAt;drawBoard(false);
 function drawBoard(hide){
   const g=S.game,b=$("board"),{n}=g.puz;const cs=Math.max(22,Math.min(46,Math.floor(Math.min(window.innerWidth-60,760)/n)-4));
   b.style.setProperty("--cs",cs+"px");b.style.gridTemplateColumns=`repeat(${n},var(--cs))`;b.innerHTML="";
-  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;d.textContent=hide?"":g.puz.g[r][c];b.appendChild(d)}
+  const prot=protectOn();
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const d=document.createElement("div");d.className="cell";d.dataset.r=r;d.dataset.c=c;if(!hide){if(prot)d.appendChild(glyph(g.puz.g[r][c],cs,{w:cs}));else d.textContent=g.puz.g[r][c]}b.appendChild(d)}
   g.puz.words.forEach((w,i)=>{if(g.found.has(w.w))paint(w.cells,COLORS[i%COLORS.length])});
 }
-function drawWords(){const g=S.game,ul=$("wordList");ul.innerHTML="";g.puz.words.forEach(w=>{const li=document.createElement("li");const hid=g.puz.masked&&!g.found.has(w.w);li.textContent=hid?w.w[0]+"•".repeat(w.w.length-2)+w.w[w.w.length-1]:w.w;if(hid)li.title=w.w.length+" letras";if(g.found.has(w.w))li.className="done";ul.appendChild(li)});
+function drawWords(){const g=S.game,ul=$("wordList");ul.innerHTML="";g.puz.words.forEach(w=>{const li=document.createElement("li");const hid=g.puz.masked&&!g.found.has(w.w);const label=hid?w.w[0]+"•".repeat(w.w.length-2)+w.w[w.w.length-1]:w.w;if(protectOn())li.appendChild(glyph(label,26,{jitter:false}));else li.textContent=label;if(hid)li.title=w.w.length+" letras";if(g.found.has(w.w))li.className="done";ul.appendChild(li)});
   const t=g.puz.words.length,f=g.found.size;$("cnt").textContent=`${f}/${t}`;$("progBar").style.width=(f/t*100)+"%"}
 const cellAt=(r,c)=>$("board").children[r*S.game.puz.n+c];
 function paint(cells,col){cells.forEach(([r,c])=>{const e=cellAt(r,c);e.classList.add("found");e.style.background=col})}
 let sel=null;
 function lineCells(a,b){const dr=b[0]-a[0],dc=b[1]-a[1],len=Math.max(Math.abs(dr),Math.abs(dc));if(!len)return[a];if(!(dr===0||dc===0||Math.abs(dr)===Math.abs(dc)))return null;const sr=Math.sign(dr),sc=Math.sign(dc),o=[];for(let k=0;k<=len;k++)o.push([a[0]+sr*k,a[1]+sc*k]);return o}
 const clearSel=()=>document.querySelectorAll(".cell.sel").forEach(e=>e.classList.remove("sel"));
-function cellFromEvent(e){const el=document.elementFromPoint(e.clientX,e.clientY);return el&&el.classList.contains("cell")?[+el.dataset.r,+el.dataset.c]:null}
+function cellFromEvent(e){let el=document.elementFromPoint(e.clientX,e.clientY);if(el&&el.tagName==="CANVAS")el=el.parentElement;return el&&el.classList.contains("cell")?[+el.dataset.r,+el.dataset.c]:null}
 $("board").addEventListener("pointerdown",e=>{const g=S.game;if(!g||!g.startedAt||g.finished||g.locked)return;const c=cellFromEvent(e);if(!c)return;sel={a:c,cells:[c]};clearSel();cellAt(...c).classList.add("sel");e.preventDefault()});
 window.addEventListener("pointermove",e=>{if(!sel)return;const c=cellFromEvent(e);if(!c)return;const l=lineCells(sel.a,c);if(!l)return;sel.cells=l;clearSel();l.forEach(x=>cellAt(...x).classList.add("sel"))});
 window.addEventListener("pointerup",()=>{if(!sel)return;const cells=sel.cells;sel=null;clearSel();check(cells)});
