@@ -130,6 +130,8 @@ body.protect .words li{padding:3px 8px}
 @keyframes spinYr{from{transform:perspective(220px) rotateY(360deg)}to{transform:perspective(220px) rotateY(0deg)}}
 #penalty{position:fixed;inset:0;z-index:28;background:#0f172af2;display:flex;align-items:center;justify-content:center;padding:20px}
 #penalty.hidden{display:none}
+#robot{position:fixed;inset:0;z-index:29;background:#0f172af2;display:flex;align-items:center;justify-content:center;padding:20px}
+#robot.hidden{display:none}
 .loading{text-align:center;padding:60px 20px;color:var(--mut)}
 </style>
 </head>
@@ -213,6 +215,8 @@ body.protect .words li{padding:3px 8px}
           <option value="I">☠️ Impossível em todas (20×20, idiomas, cronômetro misterioso)</option>
         </select>
         <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:14px"><input type="checkbox" id="cfgLantern" style="width:auto"> 🔦 Modo lanterna: só aparecem as letras perto do mouse (um print mostra só um pedacinho)</label>
+        <label>🤖 Pergunta "você é um robô?" se achar palavras com menos de X segundos entre elas (0 = desligado)</label>
+        <input id="cfgBotGap" type="number" min="0" max="30" step="0.5">
         <label>⏱️ Punição por sair da tela (segundos de bloqueio; 0 = desligado)</label>
         <input id="cfgPenalty" type="number" min="0" max="300">
         <label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:8px"><input type="checkbox" id="cfgSpin" style="width:auto"> 🪙 Letras girando como moeda (num print, parte delas aparece de lado ou espelhada)</label>
@@ -255,6 +259,11 @@ body.protect .words li{padding:3px 8px}
 <div id="hFog" class="hidden"></div><div id="hGhost" class="hidden"></div><div id="hWhisper" class="hidden"></div>
 <div id="grenade" class="hidden"><svg viewBox="0 0 80 80" width="80" height="80"><rect x="30" y="6" width="20" height="12" rx="3" fill="#71717a"/><circle cx="56" cy="12" r="7" fill="none" stroke="#d4d4d8" stroke-width="3"/><path d="M50 14 L62 22" stroke="#d4d4d8" stroke-width="3"/><ellipse cx="40" cy="48" rx="24" ry="28" fill="#3f6212"/><path d="M18 40h44M18 52h44M28 22v52M40 20v56M52 22v52" stroke="#1a2e05" stroke-width="2.5" opacity=".7"/><ellipse cx="32" cy="38" rx="6" ry="9" fill="#84cc16" opacity=".35"/></svg></div>
 <div id="explosion" class="hidden"></div>
+<div id="robot" class="hidden"><div class="dialog" style="text-align:center;border:2px solid var(--acc)"><div style="font-size:3rem">🤖</div><h2>Você é um robô?</h2>
+<p class="msg">Você achou palavras rápido demais. Para continuar, digite o código abaixo. O cronômetro continua correndo.</p>
+<canvas id="rbCanvas" width="240" height="80" style="border-radius:10px;margin:8px auto;display:block"></canvas>
+<form id="rbForm"><input id="rbIn" maxlength="6" autocomplete="off" placeholder="Digite o código" style="text-align:center;font-size:1.4rem;letter-spacing:4px;text-transform:uppercase"><div class="row" style="justify-content:center;margin-top:10px"><button type="button" class="btn2" id="rbNew">Outro código</button><button class="btn" type="submit">Não sou robô</button></div></form>
+<p class="err" id="rbErr"></p></div></div>
 <div id="penalty" class="hidden"><div class="dialog" style="text-align:center;border:2px solid var(--bad)"><div style="font-size:3rem">🚫</div><h2>Punição!</h2><p class="msg"></p><div class="timer" id="penCount" style="color:var(--bad);font-size:3rem"></div><p class="msg">Usar IA ou outra aba durante a fase não vale.</p></div></div>
 <button id="hMute" class="hidden" title="Som">🔊</button><div id="hScare" class="hidden"></div>
 <script>
@@ -409,7 +418,7 @@ async function loadConfig(){try{const c=await getDoc("config/main");if(c&&c.seas
 // só aceita a configuração confirmada pelo servidor
 function applyServerCfg(c){
   const n=(c&&c.season)?{...DEFAULT_CFG,...c}:{...DEFAULT_CFG};
-  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.lantern!==S.cfg.lantern||n.spin!==S.cfg.spin||n.penaltySec!==S.cfg.penaltySec||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
+  if(n.season!==S.cfg.season||n.phases!==S.cfg.phases||n.mode!==S.cfg.mode||n.lantern!==S.cfg.lantern||n.spin!==S.cfg.spin||n.penaltySec!==S.cfg.penaltySec||n.botGap!==S.cfg.botGap||JSON.stringify(n.admins)!==JSON.stringify(S.cfg.admins)){const changed=n.season!==S.cfg.season;S.cfg=n;if(changed)subscribeRuns();renderAll()}
 }
 async function reloadServerCfg(){try{const s=await S.db.doc("config/main").get({source:"server"});applyServerCfg(existsOf(s)?dataOf(s):null)}catch(e){}}
 function watchConfig(){
@@ -487,6 +496,7 @@ function renderAll(){
   if(document.activeElement!==$("cfgLantern"))$("cfgLantern").checked=S.cfg.lantern===true;
   if(document.activeElement!==$("cfgSpin"))$("cfgSpin").checked=S.cfg.spin===true;
   if(document.activeElement!==$("cfgPenalty"))$("cfgPenalty").value=penaltySec();
+  if(document.activeElement!==$("cfgBotGap"))$("cfgBotGap").value=botGapSec();
   $("modeTag").textContent="Dificuldade: "+MLABEL[modeOf()];$("cfgSeason").textContent=S.cfg.season;$("cfgAdmins").textContent=(S.cfg.admins||[]).join(", ")||"ninguém ainda";
 }
 function enterHome(){$("userName").textContent=S.me.name;if(!guardOk())return;document.body.classList.toggle("protect",protectOn());show("homeSec");renderAll()}
@@ -545,7 +555,7 @@ async function writeConfig(cfg){
   cfg.admins=[...new Set([...(S.cfg.admins||[]),...(cfg.admins||[]),S.me.key])]; // quem sabe a senha vira administrador
   const b=S.db.batch();b.set(S.db.doc("config/secret"),{key,at:Date.now()});b.set(S.db.doc("config/main"),cfg);await b.commit();
 }
-const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,lantern:$("cfgLantern").checked,spin:$("cfgSpin").checked,penaltySec:Math.max(0,Math.min(300,parseInt($("cfgPenalty").value)||0))});
+const formCfg=()=>({phases:Math.max(1,Math.min(50,parseInt($("cfgPhases").value)||10)),mode:$("cfgMode").value,lantern:$("cfgLantern").checked,spin:$("cfgSpin").checked,penaltySec:Math.max(0,Math.min(300,parseInt($("cfgPenalty").value)||0)),botGap:Math.max(0,Math.min(30,parseFloat($("cfgBotGap").value)||0))});
 $("savePhasesBtn").onclick=async()=>{const f=formCfg();try{const c={...S.cfg,...f};await writeConfig(c);applyServerCfg(c);toast("Configurações salvas para todos")}catch(e){if(e.message!=="nokey"){await reloadServerCfg();orgError()}}};
 $("newSeasonBtn").onclick=()=>{
   if(!$("adminPass").value){toast("Digite a senha do organizador",true);return}
@@ -583,7 +593,7 @@ async function startPhase(phase){
 }
 function begin(startedAt){const g=S.game;g.startedAt=startedAt;drawBoard(false);clearInterval(g.timer);
   const horror=g.sp.diff==="I";if(horror)Horror.start();
-  Grenade.setup(g);Penalty.setup(g);
+  Grenade.setup(g);Penalty.setup(g);g.lastFoundAt=0;
   const bd=$("board");bd.classList.toggle("lantern",lanternOn());bd.style.setProperty("--mx","-999px");bd.style.setProperty("--my","-999px");
   g.timer=setInterval(()=>{const ms=Date.now()+S.skew-g.startedAt;const t=fmt(ms);if(!horror||!Horror.glitching)$("timer").textContent=t;Grenade.tick(g,ms);Penalty.tick(g)},50)}
 function drawBoard(hide){
@@ -609,10 +619,13 @@ function check(cells){
   const str=cells.map(([r,c])=>g.puz.g[r][c]).join(""),rev=[...str].reverse().join("");
   g.puz.words.forEach((w,i)=>{if(g.found.has(w.w))return;const key=w.cells.map(x=>x.join(",")).join("|");
     if(key!==k2&&key!==k3&&cells.length===w.w.length&&(str===w.w||rev===w.w))w.cells=cells; // mesma palavra em outro lugar também vale
-    if(w.cells===cells||key===k2||key===k3){g.found.add(w.w);paint(w.cells,COLORS[i%COLORS.length]);drawWords();if(g.found.size===g.puz.words.length)finish()}});
+    if(w.cells===cells||key===k2||key===k3){g.found.add(w.w);paint(w.cells,COLORS[i%COLORS.length]);drawWords();
+      const now=Date.now(),fast=botGapSec()>0&&g.lastFoundAt&&now-g.lastFoundAt<botGapSec()*1000;g.lastFoundAt=now;
+      const done=g.found.size===g.puz.words.length;
+      if(fast)RobotCheck.ask(g,()=>{if(done)finish()});else if(done)finish()}});
 }
 async function finish(){
-  Horror.stop();Grenade.clear();Penalty.clear();
+  Horror.stop();Grenade.clear();Penalty.clear();RobotCheck.clear();
   const g=S.game;g.finished=true;clearInterval(g.timer);let ms=Date.now()+S.skew-g.startedAt;$("timer").textContent=fmt(ms);
   let saved=false;
   for(let i=0;i<3;i++){try{await updDoc("runs/"+runId(g.phase),{done:true,finishedAt:TS()});saved=true;break}catch(e){console.warn(e);await new Promise(r=>setTimeout(r,800))}}
@@ -628,7 +641,7 @@ async function finish(){
   $("dlgHome").onclick=()=>{ov.classList.add("hidden");enterHome()};
   if(np)$("dlgNext").onclick=()=>{ov.classList.add("hidden");startPhase(np)};
 }
-$("backBtn").onclick=()=>{Horror.stop();Grenade.clear();Penalty.clear();if(S.game)clearInterval(S.game.timer);$("overlay").classList.add("hidden");enterHome()};
+$("backBtn").onclick=()=>{Horror.stop();Grenade.clear();Penalty.clear();RobotCheck.clear();if(S.game)clearInterval(S.game.timer);$("overlay").classList.add("hidden");enterHome()};
 window.addEventListener("resize",()=>{if(S.game&&!$("gameSec").classList.contains("hidden"))drawBoard(!S.game.startedAt)});
 
 // ---------- modo Impossível: cronômetro misterioso ----------
@@ -724,5 +737,21 @@ const Penalty=(()=>{let awayAt=null,chain=Promise.resolve();
     tick(g){if(!g.penLocked)return;const left=g.penaltyUntil-Date.now();if(left<=0){hide(g);lsSet(key(),null);return}$("penCount").textContent=Math.ceil(left/1000)+"s"},
     clear(){awayAt=null;const g=S.game;if(g){g.penLocked=false;if(S.me)try{lsSet(key(),null)}catch(e){}}$("penalty").classList.add("hidden");$("board").style.visibility=""}
   };
+})();
+
+// ---------- "você é um robô?" quando as palavras saem rápido demais ----------
+const botGapSec=()=>typeof S.cfg.botGap==="number"?S.cfg.botGap:4;
+const RobotCheck=(()=>{let code="",onOk=null;const CH="ACDEFHJKMNPRTUVWXY34679";
+  function draw(){const cv=$("rbCanvas"),c=cv.getContext("2d"),w=cv.width,h=cv.height;c.clearRect(0,0,w,h);c.fillStyle="#0f172a";c.fillRect(0,0,w,h);
+    for(let i=0;i<7;i++){c.strokeStyle=`hsla(${Math.random()*360},70%,60%,.55)`;c.lineWidth=1+Math.random()*2;c.beginPath();c.moveTo(Math.random()*w,Math.random()*h);c.bezierCurveTo(Math.random()*w,Math.random()*h,Math.random()*w,Math.random()*h,Math.random()*w,Math.random()*h);c.stroke()}
+    code="";for(let i=0;i<5;i++)code+=CH[Math.floor(Math.random()*CH.length)];
+    [...code].forEach((ch,i)=>{c.save();c.translate(28+i*44,h/2+(Math.random()-.5)*14);c.rotate((Math.random()-.5)*0.7);c.font=`700 ${34+Math.random()*10}px Fredoka, sans-serif`;c.textAlign="center";c.textBaseline="middle";c.fillStyle=`hsl(${Math.random()*360},80%,75%)`;c.fillText(ch,0,0);c.restore()});
+    for(let i=0;i<160;i++){c.fillStyle=`rgba(255,255,255,${Math.random()*.35})`;c.fillRect(Math.random()*w,Math.random()*h,2,2)}}
+  function ask(g,cb){onOk=cb;g.robotLock=true;g.locked=true;$("board").style.visibility="hidden";const el=$("robot");el.classList.remove("hidden");$("rbIn").value="";$("rbErr").textContent="";draw();setTimeout(()=>$("rbIn").focus(),50)}
+  function close(){const g=S.game;$("robot").classList.add("hidden");if(g){g.robotLock=false;g.locked=!!(g.penLocked||g.grenadeLock);if(!g.penLocked)$("board").style.visibility=""}}
+  document.addEventListener("submit",e=>{if(e.target.id!=="rbForm")return;e.preventDefault();
+    if($("rbIn").value.trim().toUpperCase()===code){close();const f=onOk;onOk=null;if(f)f()}else{$("rbErr").textContent="Código errado. Tente este novo.";$("rbIn").value="";draw()}});
+  document.addEventListener("click",e=>{if(e.target&&e.target.id==="rbNew")draw()});
+  return{ask,clear(){onOk=null;$("robot").classList.add("hidden")}};
 })();
 </script></body></html>
